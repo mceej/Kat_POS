@@ -1,12 +1,31 @@
 import { createClient } from '@supabase/supabase-js';
 
 const env = import.meta.env;
-const url = (env.VITE_SUPABASE_URL ?? env.V_SUPABASE_URL) as string | undefined;
-const key = (env.VITE_SUPABASE_KEY ?? env.V_SUPABASE_KEY) as string | undefined;
+const clean = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/^["']|["']$/g, '').trim() : '');
+
+/**
+ * Accepts the full Project URL (https://abc.supabase.co), the address without
+ * https://, or just the project code (abc). Returns '' if it cannot be used.
+ */
+export function normalizeSupabaseUrl(raw: unknown): string {
+  let v = clean(raw).replace(/\/+$/, '');
+  if (!v) return '';
+  if (/^[a-z0-9]{15,40}$/.test(v)) v = `${v}.supabase.co`; // just the project code
+  if (!/^https?:\/\//i.test(v)) v = `https://${v}`;
+  try {
+    const u = new URL(v);
+    return u.hostname ? u.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+const url = normalizeSupabaseUrl(env.VITE_SUPABASE_URL || env.V_SUPABASE_URL);
+const key = clean(env.VITE_SUPABASE_KEY || env.V_SUPABASE_KEY);
 
 export const configMissing = !url || !key;
 
-export const supabase = createClient(url ?? 'http://localhost', key ?? 'missing', {
+export const supabase = createClient(url || 'http://localhost', key || 'missing', {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
 });
 
