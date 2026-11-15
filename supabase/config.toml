@@ -1,0 +1,8 @@
+# Used by the Supabase CLI when deploying the server functions.
+project_id = "kat-pos"
+
+[functions.admin-users]
+verify_jwt = true
+
+[functions.backups]
+verify_jwt = true

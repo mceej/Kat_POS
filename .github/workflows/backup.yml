@@ -1,0 +1,102 @@
+# Nightly database backup, kept for 30 days in a separate private repository.
+# Also runs on demand (Backup now) and before every restore.
+name: Backup
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 18:00 UTC = 02:00 in Asia/Manila. Change to suit your time zone.
+  workflow_dispatch:
+    inputs:
+      reason: { description: 'Why this backup was started', required: false, default: 'manual' }
+      requested_by: { description: 'User id of the administrator', required: false, default: '' }
+  workflow_call:
+    inputs:
+      reason: { type: string, required: false, default: 'before restore' }
+    outputs:
+      name: { description: 'The backup folder name', value: '${{ jobs.backup.outputs.name }}' }
+
+# When the Restore workflow calls this one, github.workflow is "Restore", so the
+# groups differ and the two never wait on each other.
+concurrency:
+  group: backup-${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      name: ${{ steps.name.outputs.name }}
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      KEEP_DAYS: 30
+    services:
+      # A scratch database used to prove the backup can be restored.
+      scratch:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+
+      - name: Install a PostgreSQL client that matches the database
+        run: scripts/install-pg-client.sh
+
+      - name: Name this backup
+        id: name
+        run: echo "name=$(date -u +%Y-%m-%d_%H%M%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Make the backup
+        run: scripts/backup.sh "$RUNNER_TEMP/out/${{ steps.name.outputs.name }}"
+
+      - name: Prove the backup restores
+        env:
+          SCRATCH: postgres://postgres:postgres@localhost:5432/postgres
+        run: |
+          set -euo pipefail
+          psql "$SCRATCH" -v ON_ERROR_STOP=1 -q -f supabase/tests/shim.sql
+          for f in supabase/migrations/*.sql; do psql "$SCRATCH" -v ON_ERROR_STOP=1 -q -f "$f"; done
+          # The scratch database starts with one store; the backup's stock rows point at the real store id.
+          STORE_ID="$(psql "$SUPABASE_DB_URL" -tAc "select id from public.branches order by created_at limit 1")"
+          psql "$SCRATCH" -v ON_ERROR_STOP=1 -q -c "update public.branches set id = '$STORE_ID'"
+          # The scratch copy has no user accounts, so links to cashiers are not checked here.
+          SUPABASE_DB_URL="$SCRATCH" RESTORE_SKIP_LINK_CHECKS=1 scripts/restore.sh "$RUNNER_TEMP/out/${{ steps.name.outputs.name }}/business-data.sql.gz" "test" ""
+          for t in products sales sale_items refunds stock_movements; do
+            live="$(psql "$SUPABASE_DB_URL" -tAc "select count(*) from public.$t")"
+            copy="$(psql "$SCRATCH" -tAc "select count(*) from public.$t")"
+            echo "$t: live $live, restored $copy"
+            # Sales may happen while the backup runs, so the copy can only be equal or slightly behind.
+            [ "$copy" -le "$live" ] && [ "$copy" -ge $(( live - 50 )) ] || { echo "::error::Restored $t count looks wrong"; exit 1; }
+          done
+
+      - name: Store it in the backup repository
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          BACKUP_REPO: ${{ vars.BACKUP_REPO }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${BACKUP_REPO}.git" store 2>/dev/null || {
+            mkdir store && git -C store init -q -b main && git -C store remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${BACKUP_REPO}.git"; }
+          mkdir -p store/backups
+          cp -r "$RUNNER_TEMP/out/${{ steps.name.outputs.name }}" store/backups/
+          # Keep the last $KEEP_DAYS days.
+          cutoff="$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%d)"
+          for d in store/backups/*/; do n="$(basename "$d")"; if [[ "${n:0:10}" < "$cutoff" ]]; then rm -rf "$d"; fi; done
+          cd store
+          # One commit holding only the current backups, so old ones are really gone and the repository stays small.
+          git checkout -q --orphan fresh
+          git add -A
+          git -c user.name="kat-pos backup" -c user.email="backup@users.noreply.github.com" commit -q -m "Backups as of ${{ steps.name.outputs.name }}"
+          git push -q --force origin fresh:main
+          ls backups
+
+      - name: Record it in the app
+        run: scripts/record-backup.sh "${{ steps.name.outputs.name }}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

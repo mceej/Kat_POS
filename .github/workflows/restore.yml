@@ -1,0 +1,51 @@
+# Restores a backup. Started from the app's Backup & Restore screen.
+# A fresh backup is always taken first, so a restore can itself be undone.
+name: Restore
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup: { description: 'Backup folder name, e.g. 2026-11-15_180000Z', required: true }
+      requested_by: { description: 'User id of the administrator', required: false, default: '' }
+
+concurrency:
+  group: restore
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  safety-backup:
+    uses: ./.github/workflows/backup.yml
+    with: { reason: 'before restore' }
+    secrets: inherit
+
+  restore:
+    needs: safety-backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+    steps:
+      - name: Check the backup name
+        run: |
+          [[ "${{ inputs.backup }}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}Z$ ]] || { echo "::error::Not a backup name"; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch the backup
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          BACKUP_REPO: ${{ vars.BACKUP_REPO }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --filter=blob:none --sparse "https://x-access-token:${GH_TOKEN}@github.com/${BACKUP_REPO}.git" store 2>/dev/null
+          git -C store sparse-checkout set "backups/${{ inputs.backup }}"
+          test -f "store/backups/${{ inputs.backup }}/business-data.sql.gz"
+
+      - name: Install a PostgreSQL client that matches the database
+        run: scripts/install-pg-client.sh
+
+      - name: Restore
+        run: scripts/restore.sh "store/backups/${{ inputs.backup }}/business-data.sql.gz" "${{ inputs.backup }}" "${{ inputs.requested_by }}"
