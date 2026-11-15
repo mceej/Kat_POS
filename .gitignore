@@ -11,3 +11,4 @@ supabase/.branches
 supabase/functions/.env.local
 e2e-shots
 .env.seed
+notes.txt
