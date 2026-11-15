@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const key = import.meta.env.VITE_SUPABASE_KEY as string | undefined;
+const env = import.meta.env;
+const url = (env.VITE_SUPABASE_URL ?? env.V_SUPABASE_URL) as string | undefined;
+const key = (env.VITE_SUPABASE_KEY ?? env.V_SUPABASE_KEY) as string | undefined;
 
 export const configMissing = !url || !key;
 
@@ -10,7 +11,7 @@ export const supabase = createClient(url ?? 'http://localhost', key ?? 'missing'
 });
 
 export const STAFF_EMAIL_DOMAIN =
-  (import.meta.env.VITE_STAFF_EMAIL_DOMAIN as string | undefined) ?? 'staff.katpos.local';
+  ((env.VITE_STAFF_EMAIL_DOMAIN ?? env.V_STAFF_EMAIL_DOMAIN) as string | undefined) ?? 'staff.katpos.local';
 
 /** Staff type a username; Supabase needs an email, so add the made-up domain. */
 export function usernameToEmail(input: string): string {

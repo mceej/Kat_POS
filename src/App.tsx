@@ -38,7 +38,7 @@ export default function App() {
     return (
       <div className="mx-auto max-w-lg p-6">
         <Alert>
-          The app is not connected to a database yet. Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_KEY</code> (see the README), then reload.
+          The app is not connected to a database yet. Set <code>V_SUPABASE_URL</code> and <code>V_SUPABASE_KEY</code> (or the same names starting with <code>VITE_</code>), then redeploy.
         </Alert>
       </div>
     );

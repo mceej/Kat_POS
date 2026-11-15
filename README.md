@@ -19,13 +19,13 @@ Allow about an hour. You need three free accounts: **GitHub**, **Supabase** and 
 
 ### 1. Put the code on GitHub
 
-1. Create a **private** repository, for example `kat-pos`, and push this folder to it.
-2. Create a second, empty **private** repository for backups, for example `kat-pos-backups`. Do not connect it to Vercel.
+1. Create a **private** repository and push this folder to it. (Done: `mceej/Kat_POS`.)
+2. Create a second, empty **private** repository for backups. Do not connect it to Vercel. (Done: `mceej/Kat_POS-backups`.)
 
 ### 2. Create the database (Supabase)
 
 1. In Supabase, create a project in the region closest to the shop. Save the database password somewhere safe.
-2. Open **SQL Editor** and run the two files in `supabase/migrations/`, in order: first `…000001_schema.sql`, then `…000002_functions.sql`. Each should end with "Success".
+2. Open **SQL Editor** and run the three files in `supabase/migrations/`, in order: `…000001_schema.sql`, `…000002_functions.sql`, then `…000003_delete_product.sql`. Each should end with "Success".
 3. **Authentication → Sign In / Providers → Email**: keep Email on, turn **off** "Allow new users to sign up", and set the minimum password length to 8.
 4. **Create the first administrator**: **Authentication → Users → Add user → Create new user**. Use an email of the form `yourname@staff.katpos.local` (staff sign in with just the part before `@`), choose a password, and tick **Auto Confirm User**. The very first account automatically becomes the administrator. Every later account is created from the app's **Users** page.
 5. **Project Settings → API**: copy the **Project URL** and the **publishable** (or `anon`) key for step 4.
@@ -47,27 +47,27 @@ Then set the functions' secrets (**Edge Functions → Secrets**, or with `npx su
 | Secret | Value |
 |---|---|
 | `STAFF_EMAIL_DOMAIN` | `staff.katpos.local` (must match `VITE_STAFF_EMAIL_DOMAIN`) |
-| `ALLOWED_ORIGIN` | Your app's address, e.g. `https://kat-pos.vercel.app` (add after step 4) |
+| `ALLOWED_ORIGIN` | Your app's address from Vercel, e.g. `https://kat-pos.vercel.app` (add after step 4) |
 | `GITHUB_TOKEN` | The token from step 5 |
-| `GITHUB_CODE_REPO` | e.g. `yourname/kat-pos` |
-| `GITHUB_BACKUP_REPO` | e.g. `yourname/kat-pos-backups` |
+| `GITHUB_CODE_REPO` | `mceej/Kat_POS` |
+| `GITHUB_BACKUP_REPO` | `mceej/Kat_POS-backups` |
 
 ### 4. Put the app online (Vercel)
 
-1. In Vercel: **Add New → Project**, import the `kat-pos` repository. Vercel detects Vite; keep the defaults.
-2. Add three **Environment Variables** before deploying: `VITE_SUPABASE_URL`, `VITE_SUPABASE_KEY` (from step 2.5) and `VITE_STAFF_EMAIL_DOMAIN` = `staff.katpos.local`.
-3. Deploy. Open the `….vercel.app` address and sign in with the administrator's username.
+1. In Vercel: **Add New → Project**, import the `Kat_POS` repository. Vercel detects Vite; keep the defaults.
+2. Add two **Environment Variables**: `V_SUPABASE_URL` and `V_SUPABASE_KEY` (from step 2.5). Names starting with `VITE_` work too. Only add `V_STAFF_EMAIL_DOMAIN` if you change the staff email domain from `staff.katpos.local`.
+3. Deploy. After changing a variable, use **Deployments → ⋯ → Redeploy**, because the values are built into the app. Open the `….vercel.app` address and sign in with the administrator's username.
 
 Every push to the `main` branch republishes the app. **Deployments → Instant Rollback** undoes a bad update. Vercel's free plan is for personal or non-commercial use; this app is used only by staff inside the business. If Vercel ever objects, the `dist/` folder from `npm run build` can be published on any static host, and no data is affected.
 
 ### 5. Turn on backups (GitHub Actions)
 
 1. Create a **fine-grained personal access token** (GitHub → Settings → Developer settings) limited to the two repositories, with **Contents: Read and write** and **Actions: Read and write**. Use it for `GITHUB_TOKEN` above and `BACKUP_REPO_TOKEN` below.
-2. In the `kat-pos` repository, **Settings → Secrets and variables → Actions**:
+2. In the `Kat_POS` repository, **Settings → Secrets and variables → Actions**:
    - Secret `SUPABASE_DB_URL`: in Supabase, **Connect → Session pooler**, copy the connection string and put the database password in it. (GitHub's machines cannot reach the "direct" address.)
    - Secret `BACKUP_REPO_TOKEN`: the token.
-   - Variable `BACKUP_REPO`: e.g. `yourname/kat-pos-backups`.
-3. **Actions → Backup → Run workflow** once, and check it finishes. The app's Backup screen should then show the time.
+   - Variable `BACKUP_REPO`: `mceej/Kat_POS-backups`. (Done.)
+3. The nightly Backup job is paused until the two secrets above exist. Turn it on with **Actions → Backup → Enable workflow**, then **Run workflow** once and check it finishes. The app's Backup screen should then show the time.
 
 The job runs every night at 02:00 Manila time (change the `cron` line in `.github/workflows/backup.yml` for another time zone). Each run makes two files, checks that the backup restores into a scratch database, keeps the last 30 days, and records the time in the app. That nightly write also keeps the free Supabase project from being paused.
 
@@ -107,7 +107,7 @@ npm run dev                  # http://localhost:5173
 |---|---|
 | `npm run build` | Type-checks and builds the app into `dist/` |
 | `npm test` | Unit tests for the cart arithmetic |
-| `npm run test:db` | 26 database tests: permissions, checkout, the last-unit race, duplicate sales, voids, refunds, stock, reports, settings, audit log |
+| `npm run test:db` | 28 database tests: permissions, checkout, the last-unit race, duplicate sales, voids, refunds, stock, removing products, reports, settings, audit log |
 
 `npm run test:db` needs a throwaway PostgreSQL 15 or newer. It creates and deletes a database called `kat_pos_test`; point it at a server with `TEST_DB_URL=postgres://postgres@localhost:5432/postgres npm run test:db`. `supabase/tests/shim.sql` stands in for the parts of Supabase the migrations need.
 
@@ -122,7 +122,7 @@ npm run dev                  # http://localhost:5173
 | The internet is down | The app shows a banner and stops charging; the cart is kept. Use a phone hotspot, or write sales on paper and enter them later. |
 | A sale's answer never arrived | The till checks whether that sale was saved before allowing changes, so pressing Confirm again never charges twice. |
 | "This account is not active" | An administrator activates the user under **Users**. |
-| The app says it is not connected | The three `VITE_…` variables are missing in Vercel. Add them and redeploy. |
+| The app says it is not connected | `V_SUPABASE_URL` or `V_SUPABASE_KEY` is missing in Vercel. Add them and redeploy. |
 | Supabase paused the project (after a week with no activity) | Supabase dashboard → the project → **Restore**. Possible for 90 days. The nightly backup normally prevents this. |
 | A wrong price or product edit | **Settings → Audit log** shows the old value; put it back by hand. |
 | Bigger mistakes | **Backup & Restore → Restore**. The screen shows how many sales would be removed. A fresh backup is taken first, so a restore can be undone. Users and the audit log are never rewound, and receipt numbers are never reused. |
