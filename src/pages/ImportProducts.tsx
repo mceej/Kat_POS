@@ -19,10 +19,11 @@ interface Row {
   stock: number;
   low_stock_level: number;
   description: string;
+  cost: number | null;
   errors: string[];
 }
 
-const TEMPLATE = 'name,sku,barcode,category,price,stock,low_stock_level,description\nCola 330ml,COLA-330,4801234567890,Drinks,45.00,24,6,\nWhite bread,BREAD-01,,Bakery,55.00,10,3,Sliced loaf\n';
+const TEMPLATE = 'name,sku,barcode,category,price,cost,stock,low_stock_level,description\nCola 330ml,COLA-330,4801234567890,Drinks,45.00,36.50,24,6,\nWhite bread,BREAD-01,,Bakery,55.00,,10,3,Sliced loaf\n';
 
 export default function ImportProducts() {
   const qc = useQueryClient();
@@ -63,6 +64,8 @@ export default function ImportProducts() {
       const price = Number(priceText);
       const stockText = get(r, 'stock');
       const stock = stockText === '' ? 0 : Number(stockText);
+      const costText = get(r, 'cost').replace(/[^\d.-]/g, '');
+      const cost = costText === '' ? null : Number(costText);
       const lowText = get(r, 'low_stock_level');
       const low = lowText === '' ? Number(settings.default_low_stock_level) : Number(lowText);
       if (!name) errors.push('name is empty');
@@ -76,9 +79,10 @@ export default function ImportProducts() {
       if (priceText === '' || !Number.isFinite(price) || price < 0) errors.push('price is not a valid amount');
       if (!Number.isInteger(stock) || stock < 0) errors.push('stock must be a whole number');
       if (!Number.isInteger(low) || low < 0) errors.push('low_stock_level must be a whole number');
+      if (cost !== null && (!Number.isFinite(cost) || cost < 0)) errors.push('cost is not a valid amount');
       seenSku.add(sku.toLowerCase());
       if (barcode) seenBarcode.add(barcode);
-      return { line: i + 2, name, sku, barcode, category: get(r, 'category'), price: Math.round(price * 100) / 100, stock, low_stock_level: low, description: get(r, 'description').slice(0, 1000), errors };
+      return { line: i + 2, name, sku, barcode, category: get(r, 'category'), price: Math.round(price * 100) / 100, cost: cost === null ? null : Math.round(cost * 10000) / 10000, stock, low_stock_level: low, description: get(r, 'description').slice(0, 1000), errors };
     });
     setRows(parsed);
     const newCats = new Set(parsed.map((p) => p.category).filter((c) => c && !knownCats.has(c.toLowerCase())));
@@ -109,15 +113,35 @@ export default function ImportProducts() {
         .insert(rows.map((r) => ({ name: r.name, sku: r.sku, barcode: r.barcode, category_id: r.category ? byName.get(r.category.toLowerCase()) ?? null : null, price: r.price, low_stock_level: r.low_stock_level, description: r.description })))
         .select('id, sku');
       if (error) throw error;
-      // 3. Opening stock, as one stock-in.
+      // 3. Opening stock and costs. Stock with a cost is recorded as one purchase,
+      //    so the cost is set too; stock without a cost is a plain stock-in.
       const idBySku = new Map((inserted ?? []).map((p) => [p.sku.toLowerCase(), p.id as string]));
-      const stockItems = rows.filter((r) => r.stock > 0).map((r) => ({ product_id: idBySku.get(r.sku.toLowerCase()), quantity: r.stock }));
-      let stockNote = '';
-      if (stockItems.length) {
-        const { error: stockErr } = await supabase.rpc('adjust_stock', { p_adjust: { batch_id: crypto.randomUUID(), type: 'receive', reason: 'Opening stock (CSV import)', items: stockItems } });
-        stockNote = stockErr ? ` The products were saved, but the opening stock was not: ${toAppError(stockErr).message} Add it under Inventory → Stock in.` : ` Opening stock added for ${stockItems.length}.`;
+      const idOf = (r: Row) => idBySku.get(r.sku.toLowerCase());
+      const notes: string[] = [];
+      const failed: string[] = [];
+      const bought = rows.filter((r) => r.stock > 0 && r.cost !== null);
+      if (bought.length) {
+        const { error: e1 } = await supabase.rpc('record_purchase', { p_purchase: {
+          id: crypto.randomUUID(), notes: 'Opening stock (CSV import)',
+          items: bought.map((r) => ({ product_id: idOf(r), packs: r.stock, line_cost: Math.round(r.stock * (r.cost ?? 0) * 100) / 100 })),
+        } });
+        if (e1) failed.push(`opening stock with costs (${toAppError(e1).message})`);
+        else notes.push(`opening stock and cost for ${bought.length}`);
       }
-      setResult({ tone: stockNote.includes('was not') ? 'amber' : 'green', text: `Imported ${inserted?.length ?? 0} products.${stockNote}` });
+      const plain = rows.filter((r) => r.stock > 0 && r.cost === null);
+      if (plain.length) {
+        const { error: e2 } = await supabase.rpc('adjust_stock', { p_adjust: { batch_id: crypto.randomUUID(), type: 'receive', reason: 'Opening stock (CSV import)', items: plain.map((r) => ({ product_id: idOf(r), quantity: r.stock })) } });
+        if (e2) failed.push(`opening stock (${toAppError(e2).message})`);
+        else notes.push(`opening stock without a cost for ${plain.length}`);
+      }
+      const costOnly = rows.filter((r) => r.stock === 0 && r.cost !== null);
+      for (const r of costOnly) {
+        const { error: e3 } = await supabase.rpc('set_product_cost', { p_product_id: idOf(r), p_cost: r.cost });
+        if (e3) { failed.push(`the cost of ${r.name}`); }
+      }
+      if (costOnly.length && !failed.some((f) => f.startsWith('the cost'))) notes.push(`cost for ${costOnly.length} more`);
+      const stockNote = (notes.length ? ` Added ${notes.join(', ')}.` : '') + (failed.length ? ` The products were saved, but these were not: ${failed.join('; ')}. Add them under Purchases or the product's cost price.` : '');
+      setResult({ tone: failed.length ? 'amber' : 'green', text: `Imported ${inserted?.length ?? 0} products.${stockNote}` });
       setRows(null);
       void qc.invalidateQueries();
     } catch (e) {
@@ -132,7 +156,7 @@ export default function ImportProducts() {
       <Link to="/products" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-600 hover:text-slate-900"><ArrowLeft className="size-4" /> Products</Link>
       <PageHeader title="Import products" description="Upload a CSV file (in Excel: File → Save As → CSV). Every row is checked before anything is saved." />
       <Card className="mb-4 space-y-3 p-4">
-        <p className="text-sm text-slate-600">Columns: <code>name</code>, <code>sku</code>, <code>price</code> (required) and <code>barcode</code>, <code>category</code>, <code>stock</code>, <code>low_stock_level</code>, <code>description</code> (optional).</p>
+        <p className="text-sm text-slate-600">Columns: <code>name</code>, <code>sku</code>, <code>price</code> (required) and <code>barcode</code>, <code>category</code>, <code>cost</code> (what you pay each), <code>stock</code>, <code>low_stock_level</code>, <code>description</code> (optional).</p>
         <div className="flex flex-wrap gap-2">
           <Button icon={<Download className="size-4" />} onClick={() => {
             const a = document.createElement('a');
@@ -156,12 +180,12 @@ export default function ImportProducts() {
             <Button variant="primary" disabled={bad.length > 0} loading={busy} onClick={() => void save()}>Import {rows.length} products</Button>
           </div>
           <Table>
-            <thead className="bg-slate-50"><tr><Th>Row</Th><Th>Name</Th><Th>SKU</Th><Th>Category</Th><Th right>Price</Th><Th right>Stock</Th><Th>Problems</Th></tr></thead>
+            <thead className="bg-slate-50"><tr><Th>Row</Th><Th>Name</Th><Th>SKU</Th><Th>Category</Th><Th right>Price</Th><Th right>Cost</Th><Th right>Stock</Th><Th>Problems</Th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {[...bad, ...rows.filter((r) => !r.errors.length)].slice(0, 500).map((r) => (
                 <tr key={r.line} className={r.errors.length ? 'bg-red-50' : ''}>
                   <Td>{r.line}</Td><Td>{r.name}</Td><Td>{r.sku}</Td><Td>{r.category || '—'}</Td>
-                  <Td right>{Number.isFinite(r.price) ? money(r.price) : '—'}</Td><Td right>{r.stock}</Td>
+                  <Td right>{Number.isFinite(r.price) ? money(r.price) : '—'}</Td><Td right>{r.cost === null ? '—' : Number.isFinite(r.cost) ? money(r.cost) : '?'}</Td><Td right>{r.stock}</Td>
                   <Td className="text-red-700">{r.errors.join('; ')}</Td>
                 </tr>
               ))}

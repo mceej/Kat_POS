@@ -16,8 +16,9 @@ cat > "$WORK/restore.sql" <<SQL
 \set ON_ERROR_STOP on
 set local app.restoring = 'on';
 $( [ -n "${RESTORE_SKIP_LINK_CHECKS:-}" ] && echo "set local session_replication_role = replica;" )
-truncate public.refund_items, public.refunds, public.stock_movements, public.sale_items,
-         public.sales, public.stock, public.products, public.categories, public.settings;
+truncate public.sale_item_costs, public.refund_items, public.refunds, public.stock_movements,
+         public.purchase_items, public.purchases, public.suppliers, public.product_costs,
+         public.sale_items, public.sales, public.stock, public.products, public.categories, public.settings;
 \i $WORK/data.sql
 -- Stock rows for any product or store the backup did not know about.
 insert into public.stock (branch_id, product_id)

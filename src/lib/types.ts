@@ -47,6 +47,9 @@ export interface StockRow {
   is_low: boolean;
   retail_value: number;
   updated_at: string;
+  avg_cost: number | null; // managers only; empty for cashiers
+  last_cost: number | null;
+  value_at_cost: number | null;
 }
 
 export interface SaleItem {
@@ -114,6 +117,45 @@ export interface Refund {
   created_by_name?: string;
   created_at: string;
   items?: RefundItem[];
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  is_active: boolean;
+}
+
+export interface PurchaseItem {
+  id: string;
+  line_no: number;
+  product_id: string;
+  product_name: string;
+  sku: string;
+  packs: number;
+  pack_size: number;
+  quantity: number;
+  unit_cost: number;
+  line_cost: number;
+}
+
+export interface Purchase {
+  id: string;
+  purchase_no: number;
+  supplier_id: string | null;
+  supplier_name?: string | null;
+  supplier_ref: string | null;
+  purchase_date: string;
+  total_cost: number;
+  notes: string;
+  status: 'completed' | 'voided';
+  created_by: string;
+  created_by_name?: string;
+  created_at: string;
+  voided_at: string | null;
+  void_reason: string | null;
+  items?: PurchaseItem[];
 }
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {

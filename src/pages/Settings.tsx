@@ -95,6 +95,9 @@ export default function Settings() {
           <Field label="Largest discount a cashier may give (%)" hint="Managers and administrators have no limit.">
             <Input inputMode="decimal" value={String(form.cashier_discount_limit)} onChange={(e) => set('cashier_discount_limit', Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} className="w-28" />
           </Field>
+          <Field label="Usual markup (%)" hint="Used to suggest selling prices when recording purchases. 25 means cost + 25%.">
+            <Input inputMode="decimal" value={String(form.default_markup_percent)} onChange={(e) => set('default_markup_percent', Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} className="w-28" />
+          </Field>
           <Field label="Default low-stock level for new products">
             <Input inputMode="numeric" value={String(form.default_low_stock_level)} onChange={(e) => set('default_low_stock_level', parseInt(e.target.value.replace(/\D/g, '') || '0', 10))} className="w-28" />
           </Field>

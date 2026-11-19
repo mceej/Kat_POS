@@ -80,7 +80,7 @@ export default function Products() {
           <EmptyState title="No products yet">Add products one by one, or import a spreadsheet saved as CSV.</EmptyState>
         ) : (
           <Table>
-            <thead className="bg-slate-50"><tr><Th>Name</Th><Th>SKU</Th><Th>Category</Th><Th right>Price</Th><Th right>Stock</Th><Th>Status</Th><Th /></tr></thead>
+            <thead className="bg-slate-50"><tr><Th>Name</Th><Th>SKU</Th><Th>Category</Th><Th right>Price</Th><Th right>Cost</Th><Th right>Stock</Th><Th>Status</Th><Th /></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((p) => (
                 <tr key={p.product_id} className="cursor-pointer hover:bg-slate-50" onClick={() => void openEdit(p.product_id)}>
@@ -88,6 +88,7 @@ export default function Products() {
                   <Td className="text-slate-600">{p.sku}</Td>
                   <Td className="text-slate-600">{p.category_name ?? '—'}</Td>
                   <Td right>{money(p.price)}</Td>
+                  <Td right className="text-slate-600">{p.avg_cost == null ? '—' : money(p.avg_cost)}</Td>
                   <Td right><span className={p.is_low ? 'font-medium text-amber-700' : ''}>{p.quantity}</span></Td>
                   <Td>{p.is_active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}</Td>
                   <Td className="w-12 py-1 text-right">
@@ -108,6 +109,7 @@ export default function Products() {
       </Card>
       {editing && (
         <ProductDialog product={editing === 'new' ? null : editing} categories={categories.data ?? []} onClose={() => setEditing(null)}
+          cost={editing === 'new' ? null : products.data?.find((r) => r.product_id === editing.id)?.avg_cost ?? null}
           onRemove={(p) => {
             const row = products.data?.find((r) => r.product_id === p.id);
             setEditing(null);
@@ -123,7 +125,7 @@ export default function Products() {
   );
 }
 
-function ProductDialog({ product, categories, onClose, onSaved, onRemove }: { product: Product | null; categories: Category[]; onClose: () => void; onSaved: () => void; onRemove: (p: Product) => void }) {
+function ProductDialog({ product, cost, categories, onClose, onSaved, onRemove }: { product: Product | null; cost: number | null; categories: Category[]; onClose: () => void; onSaved: () => void; onRemove: (p: Product) => void }) {
   const { settings } = useAuth();
   const [form, setForm] = useState({
     name: product?.name ?? '',
@@ -134,6 +136,7 @@ function ProductDialog({ product, categories, onClose, onSaved, onRemove }: { pr
     price: product ? String(product.price) : '',
     low_stock_level: String(product?.low_stock_level ?? settings.default_low_stock_level),
     is_active: product?.is_active ?? true,
+    cost: cost == null ? '' : String(Number(cost)),
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +150,7 @@ function ProductDialog({ product, categories, onClose, onSaved, onRemove }: { pr
     barcode: form.barcode.trim() && !/^\S{1,64}$/.test(form.barcode.trim()) ? 'A barcode cannot contain spaces.' : null,
     price: form.price === '' || !Number.isFinite(price) || price < 0 ? 'Enter a price of zero or more.' : null,
     low: !Number.isInteger(low) || low < 0 ? 'Enter a whole number.' : null,
+    cost: form.cost.trim() !== '' && !(Number(form.cost) >= 0) ? 'Enter a cost of zero or more, or leave it empty.' : null,
   };
   const valid = Object.values(problems).every((p) => !p);
 
@@ -165,12 +169,24 @@ function ProductDialog({ product, categories, onClose, onSaved, onRemove }: { pr
       low_stock_level: low,
       is_active: form.is_active,
     };
-    const { error: err } = product
-      ? await supabase.from('products').update(row).eq('id', product.id)
-      : await supabase.from('products').insert(row);
+    const res = product
+      ? await supabase.from('products').update(row).eq('id', product.id).select('id').single()
+      : await supabase.from('products').insert(row).select('id').single();
+    if (res.error) {
+      setBusy(false);
+      return setError(toAppError(res.error).message);
+    }
+    // A cost typed here is a starting cost; purchases keep it up to date afterwards.
+    const newCost = form.cost.trim();
+    if (newCost !== '' && Number(newCost) !== (cost == null ? null : Number(cost))) {
+      const { error: costErr } = await supabase.rpc('set_product_cost', { p_product_id: res.data.id, p_cost: Number(newCost) });
+      if (costErr) {
+        setBusy(false);
+        return setError(`The product was saved, but its cost was not: ${toAppError(costErr).message}`);
+      }
+    }
     setBusy(false);
-    if (err) setError(toAppError(err).message);
-    else onSaved();
+    onSaved();
   }
 
   return (
@@ -191,6 +207,10 @@ function ProductDialog({ product, categories, onClose, onSaved, onRemove }: { pr
             <option value="">No category</option>
             {categories.filter((c) => c.is_active || c.id === form.category_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
+        </Field>
+        <Field label="Cost price (what you pay)" error={problems.cost}
+          hint={form.cost.trim() !== '' && Number(form.cost) >= 0 && price > 0 ? `Margin ${(((price - Number(form.cost)) / price) * 100).toFixed(0)}%. Purchases update this automatically.` : 'Set automatically by Purchases. Type one here for products you have not bought through Purchases yet.'}>
+          <Input inputMode="decimal" value={form.cost} onChange={set('cost')} placeholder="Not known yet" />
         </Field>
         <Field label="Low-stock alert at" hint="Show an alert when stock reaches this number." error={problems.low}><Input inputMode="numeric" value={form.low_stock_level} onChange={set('low_stock_level')} /></Field>
         <Field label="Status">
@@ -219,15 +239,21 @@ function RemoveProductDialog({ product, onClose, onDone }: { product: Removable;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // How many sale lines mention this product. The database checks again when deleting.
-  const sold = useQuery({
-    queryKey: ['products', 'sold', product.id],
+  // How many sales and purchases mention this product. The database checks again when deleting.
+  const usage = useQuery({
+    queryKey: ['products', 'usage', product.id],
     queryFn: async () => {
-      const { count, error: err } = await supabase.from('sale_items').select('id', { count: 'exact', head: true }).eq('product_id', product.id);
-      if (err) throw err;
-      return count ?? 0;
+      const [s, p] = await Promise.all([
+        supabase.from('sale_items').select('id', { count: 'exact', head: true }).eq('product_id', product.id),
+        supabase.from('purchase_items').select('id', { count: 'exact', head: true }).eq('product_id', product.id),
+      ]);
+      if (s.error) throw s.error;
+      if (p.error) throw p.error;
+      return { sold: s.count ?? 0, bought: p.count ?? 0 };
     },
   });
+  const sold = { ...usage, data: usage.data?.sold };
+  const bought = usage.data?.bought ?? 0;
 
   async function remove() {
     setBusy(true);
@@ -247,7 +273,7 @@ function RemoveProductDialog({ product, onClose, onDone }: { product: Removable;
     else onDone(`${product.name} is now inactive. It no longer shows on the till; tick “Show inactive” to find it again.`);
   }
 
-  const wasSold = (sold.data ?? 0) > 0;
+  const wasSold = (sold.data ?? 0) > 0 || bought > 0;
 
   return (
     <Dialog open onClose={onClose} title={`Remove ${product.name}?`} footer={
@@ -266,7 +292,7 @@ function RemoveProductDialog({ product, onClose, onDone }: { product: Removable;
       <div className="space-y-3 text-sm text-slate-700">
         {sold.isPending ? <p>Checking this product’s sales…</p> : sold.error ? <Alert>{toAppError(sold.error).message}</Alert> : wasSold ? (
           <>
-            <p><strong>{product.name}</strong> has been sold {sold.data === 1 ? 'once' : `${sold.data} times`}, so it cannot be deleted: old receipts, refunds and reports still need it.</p>
+            <p><strong>{product.name}</strong> {(sold.data ?? 0) > 0 ? <>has been sold {sold.data === 1 ? 'once' : `${sold.data} times`}, so it cannot be deleted: old receipts, refunds and reports still need it.</> : <>appears on {bought === 1 ? 'a purchase' : `${bought} purchases`}, so it cannot be deleted: the purchase records still need it.</>}</p>
             {product.is_active
               ? <p>Deactivate it instead. It disappears from the till and the product list, its sales history is kept, and you can make it active again any time.</p>
               : <p>It is already inactive, so it is hidden from the till.</p>}

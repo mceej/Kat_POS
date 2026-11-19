@@ -25,7 +25,7 @@ Allow about an hour. You need three free accounts: **GitHub**, **Supabase** and 
 ### 2. Create the database (Supabase)
 
 1. In Supabase, create a project in the region closest to the shop. Save the database password somewhere safe.
-2. Open **SQL Editor** and run the three files in `supabase/migrations/`, in order: `…000001_schema.sql`, `…000002_functions.sql`, then `…000003_delete_product.sql`. Each should end with "Success".
+2. Open **SQL Editor** and run every file in `supabase/migrations/`, oldest first by file name (`…000001_schema.sql`, `…000002_functions.sql`, `…000003_delete_product.sql`, `…000004_purchases.sql`). Each should end with "Success".
 3. **Authentication → Sign In / Providers → Email**: keep Email on, turn **off** "Allow new users to sign up", and set the minimum password length to 8.
 4. **Create the first administrator**: **Authentication → Users → Add user → Create new user**. Use an email of the form `yourname@staff.katpos.local` (staff sign in with just the part before `@`), choose a password, and tick **Auto Confirm User**. The very first account automatically becomes the administrator. Every later account is created from the app's **Users** page.
 5. **Project Settings → API**: copy the **Project URL** and the **publishable** (or `anon`) key for step 4.
@@ -107,7 +107,7 @@ npm run dev                  # http://localhost:5173
 |---|---|
 | `npm run build` | Type-checks and builds the app into `dist/` |
 | `npm test` | Unit tests for the cart arithmetic |
-| `npm run test:db` | 28 database tests: permissions, checkout, the last-unit race, duplicate sales, voids, refunds, stock, removing products, reports, settings, audit log |
+| `npm run test:db` | 35 database tests: permissions, checkout, the last-unit race, duplicate sales, voids, refunds, stock, removing products, purchases and average cost, profit, reports, settings, audit log |
 
 `npm run test:db` needs a throwaway PostgreSQL 15 or newer. It creates and deletes a database called `kat_pos_test`; point it at a server with `TEST_DB_URL=postgres://postgres@localhost:5432/postgres npm run test:db`. `supabase/tests/shim.sql` stands in for the parts of Supabase the migrations need.
 

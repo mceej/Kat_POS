@@ -59,6 +59,16 @@ export default function Dashboard() {
     refetchInterval: 60_000,
   });
 
+  const profit = useQuery({
+    queryKey: ['dashboard', 'profit', today],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('report_profit', { p_from: today, p_to: today, p_period: 'day' });
+      if (error) throw error;
+      return (data as Array<{ gross_profit: number; margin_percent: number | null; sales_without_cost: number }>)[0];
+    },
+    refetchInterval: 60_000,
+  });
+
   const t = week.data?.[week.data.length - 1];
   const chart = (week.data ?? []).map((r) => ({ day: dateOnly(r.period_start).replace(/,? \d{4}$/, ''), net: Number(r.net) }));
 
@@ -66,10 +76,12 @@ export default function Dashboard() {
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Dashboard" description={`Today, ${dateOnly(today)}`} />
       {week.error && <Alert>{toAppError(week.error).message}</Alert>}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat label="Net sales today" value={t ? money(t.net) : '—'} />
         <Stat label="Sales today" value={t ? t.transactions : '—'} />
         <Stat label="Average sale" value={t ? money(t.average_sale) : '—'} />
+        <Stat label="Gross profit today" value={profit.data ? money(profit.data.gross_profit) : '—'}
+          hint={profit.data?.margin_percent != null ? `Margin ${Number(profit.data.margin_percent).toFixed(1)}%${Number(profit.data.sales_without_cost) ? ' · some items have no cost' : ''}` : Number(profit.data?.sales_without_cost) ? 'Items sold have no cost yet' : undefined} />
         <Stat label="Low-stock items" value={lowCount.data ?? '—'} hint={<Link to="/inventory?low=1" className="text-brand-700 hover:underline">View stock</Link>} />
       </div>
 

@@ -16,6 +16,7 @@ export interface Settings {
   cashier_discount_limit: number;
   idle_timeout_minutes: number;
   default_low_stock_level: number;
+  default_markup_percent: number;
   receipt_width: '58mm' | '80mm';
   last_backup: { at: string; name: string; status?: string } | null;
 }
@@ -31,6 +32,7 @@ const DEFAULT_SETTINGS: Settings = {
   cashier_discount_limit: 10,
   idle_timeout_minutes: 30,
   default_low_stock_level: 5,
+  default_markup_percent: 25,
   receipt_width: '80mm',
   last_backup: null,
 };

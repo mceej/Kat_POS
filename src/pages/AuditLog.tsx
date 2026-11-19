@@ -22,9 +22,9 @@ interface Entry {
 const ACTIONS: Record<string, string> = {
   insert: 'Created', update: 'Changed', delete: 'Deleted', void_sale: 'Voided a sale', refund_sale: 'Refund',
   stock_receive: 'Stock in', stock_adjust: 'Stock correction', stock_count: 'Stock count',
-  delete_product: 'Deleted a product', create_user: 'Created a user', set_password: 'Changed a password', backup_restore: 'Restored a backup',
+  delete_product: 'Deleted a product', record_purchase: 'Recorded a purchase', void_purchase: 'Voided a purchase', set_cost: 'Set a cost price', create_user: 'Created a user', set_password: 'Changed a password', backup_restore: 'Restored a backup',
 };
-const TABLES: Record<string, string> = { products: 'product', categories: 'category', settings: 'setting', profiles: 'user', branches: 'store' };
+const TABLES: Record<string, string> = { products: 'product', categories: 'category', settings: 'setting', profiles: 'user', branches: 'store', suppliers: 'supplier' };
 const SKIP = new Set(['updated_at', 'created_at', 'id', 'updated_by']);
 
 function describe(e: Entry): string {

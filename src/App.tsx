@@ -15,6 +15,10 @@ const ImportProducts = lazy(() => import('./pages/ImportProducts'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const Movements = lazy(() => import('./pages/Movements'));
 const Sales = lazy(() => import('./pages/Sales'));
+const Purchases = lazy(() => import('./pages/Purchases'));
+const NewPurchase = lazy(() => import('./pages/NewPurchase'));
+const PurchaseDetail = lazy(() => import('./pages/PurchaseDetail'));
+const Suppliers = lazy(() => import('./pages/Suppliers'));
 const SaleDetail = lazy(() => import('./pages/SaleDetail'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Users = lazy(() => import('./pages/Users'));
@@ -60,6 +64,10 @@ export default function App() {
             <Route path="products/import" element={<Only roles={MANAGERS}><ImportProducts /></Only>} />
             <Route path="inventory" element={<Only roles={MANAGERS}><Inventory /></Only>} />
             <Route path="inventory/movements" element={<Only roles={MANAGERS}><Movements /></Only>} />
+            <Route path="purchases" element={<Only roles={MANAGERS}><Purchases /></Only>} />
+            <Route path="purchases/new" element={<Only roles={MANAGERS}><NewPurchase /></Only>} />
+            <Route path="purchases/suppliers" element={<Only roles={MANAGERS}><Suppliers /></Only>} />
+            <Route path="purchases/:id" element={<Only roles={MANAGERS}><PurchaseDetail /></Only>} />
             <Route path="reports" element={<Only roles={MANAGERS}><Reports /></Only>} />
             <Route path="users" element={<Only roles={ADMIN}><Users /></Only>} />
             <Route path="backups" element={<Only roles={ADMIN}><Backups /></Only>} />

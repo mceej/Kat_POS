@@ -81,11 +81,13 @@ export function RefundSlipView({ refund, settings }: { refund: Refund; settings:
 }
 
 /** Renders a receipt into the print area, opens the print dialog, then clears it. */
-export function printReceipt(node: ReactNode, width: '58mm' | '80mm') {
+export function printReceipt(node: ReactNode, width: '58mm' | '80mm' | 'A4') {
   const host = document.getElementById('print-area');
   if (!host) return;
   const style = document.createElement('style');
-  style.textContent = `@page { size: ${width} auto; margin: 3mm; } #print-area { width: ${width === '58mm' ? '52mm' : '72mm'}; }`;
+  style.textContent = width === 'A4'
+    ? '@page { size: A4; margin: 15mm; } #print-area { width: auto; }'
+    : `@page { size: ${width} auto; margin: 3mm; } #print-area { width: ${width === '58mm' ? '52mm' : '72mm'}; }`;
   document.head.appendChild(style);
   const root = createRoot(host);
   flushSync(() => root.render(node));

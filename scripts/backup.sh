@@ -9,7 +9,8 @@ OUT="${1:?Give an output folder}"
 mkdir -p "$OUT/full"
 
 # Tables replaced by an in-app restore. Users, stores and the audit log are never rewound.
-TABLES=(categories products stock sales sale_items refunds refund_items stock_movements settings)
+TABLES=(categories products stock sales sale_items refunds refund_items stock_movements settings
+        suppliers purchases purchase_items product_costs sale_item_costs)
 args=()
 for t in "${TABLES[@]}"; do args+=("--table=public.$t"); done
 

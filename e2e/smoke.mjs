@@ -88,7 +88,7 @@ await step('an out-of-stock product cannot be added', async () => {
   await helper.getByRole('button', { name: 'Add product' }).click();
   await helper.getByLabel('Name').fill(name);
   await helper.getByLabel('SKU (product code)').fill(name.replace(/\s/g, '-'));
-  await helper.getByLabel('Price').fill('5');
+  await helper.getByLabel('Price', { exact: true }).fill('5');
   await helper.getByRole('button', { name: 'Save' }).click();
   await helper.getByRole('cell', { name, exact: true }).waitFor();
   const t = tile(cashier, new RegExp(name));
@@ -127,17 +127,18 @@ await step('manager dashboard shows today, chart and low stock', async () => {
   await shot(manager, '06-dashboard');
 });
 
-await step('live update: stock-in on one device shows on the till without reloading', async () => {
+await step('live update: a stock change on one device shows on the till without reloading', async () => {
   await cashier.goto(`${BASE}/pos`);
   const energy = tile(cashier, /Energy drink/);
   const before = await energy.textContent();
   await manager.goto(`${BASE}/inventory`);
-  await manager.getByRole('button', { name: 'Stock in' }).click();
+  await manager.getByRole('button', { name: 'Correct' }).click();
   await manager.getByLabel('Find a product').fill('Energy');
   await manager.getByRole('button', { name: /Energy drink/ }).click();
-  await manager.getByLabel(/Quantity received for Energy drink/).fill('10');
-  await shot(manager, '07-stock-in');
-  await manager.getByRole('button', { name: 'Add stock' }).click();
+  await manager.getByLabel(/Change \(\+ or −\) for Energy drink/).fill('10');
+  await manager.locator('dialog select').selectOption('Found');
+  await shot(manager, '07-stock-correct');
+  await manager.getByRole('button', { name: 'Save correction' }).click();
   await manager.getByText(/Stock updated/).waitFor();
   const n = Number(before.match(/(\d+) left/)?.[1] ?? 0);
   await tile(cashier, new RegExp(`Energy drink.*${n + 10} left`)).waitFor({ timeout: 8000 });
@@ -196,7 +197,7 @@ await step('manager deletes a product that was never sold', async () => {
   await manager.getByRole('button', { name: 'Add product' }).click();
   await manager.getByLabel('Name').fill('Added by mistake');
   await manager.getByLabel('SKU (product code)').fill(sku);
-  await manager.getByLabel('Price').fill('9.50');
+  await manager.getByLabel('Price', { exact: true }).fill('9.50');
   await manager.getByRole('button', { name: 'Save' }).click();
   await manager.getByRole('cell', { name: 'Added by mistake', exact: true }).first().waitFor();
   await manager.getByRole('button', { name: 'Remove Added by mistake' }).first().click();
@@ -216,6 +217,87 @@ await step('a sold product offers "Deactivate instead", not delete', async () =>
   await shot(manager, '13c-remove-sold');
   await manager.getByRole('button', { name: 'Cancel' }).click();
   await manager.getByRole('cell', { name: 'Cola 330ml', exact: true }).waitFor();
+});
+
+await step('manager records a purchase with packs and a brand-new product', async () => {
+  const juice = `Mango juice ${Date.now() % 100000}`;
+  globalThis.__juice = juice;
+  await manager.goto(`${BASE}/purchases/new`);
+  await manager.evaluate(() => localStorage.removeItem('kat-pos-purchase-draft'));
+  await manager.reload();
+  // Existing product, bought as 2 boxes of 24 at 300 a box.
+  await manager.getByLabel('Find a product to add').fill('Bottled water');
+  await manager.getByRole('button', { name: /Bottled water/ }).click();
+  await manager.getByLabel('Number of packs').first().fill('2');
+  await manager.getByLabel('Pieces per pack').first().fill('24');
+  await manager.getByLabel('Cost', { exact: true }).first().fill('300');
+  // A product the shop has never sold: 12 pieces for 180 in total, selling at 25.
+  await manager.getByRole('button', { name: 'New product' }).click();
+  await manager.getByLabel('New product name').fill(juice);
+  await manager.getByLabel('Number of packs').nth(1).fill('12');
+  await manager.getByLabel('Cost', { exact: true }).nth(1).fill('180');
+  await manager.getByLabel('Cost is per').nth(1).selectOption('total');
+  await manager.getByLabel('Selling price', { exact: true }).fill('25');
+  await manager.getByText('Margin 40%').waitFor(); // (25 - 15) / 25
+  await shot(manager, '20-new-purchase');
+  expect((await manager.getByText(/Total ₱780\.00/).count()) === 1, 'total should be 600 + 180');
+  await manager.getByRole('button', { name: 'Save purchase' }).click();
+  await manager.getByText('Purchase saved.').waitFor();
+  await manager.getByRole('cell', { name: '₱12.50' }).waitFor(); // 300 / 24
+  await shot(manager, '21-purchase-detail');
+});
+
+await step('the new product reaches the till, sells, and shows a profit', async () => {
+  const juice = globalThis.__juice;
+  await cashier.goto(`${BASE}/pos`);
+  await tile(cashier, new RegExp(`${juice}.*12 left`)).click();
+  await cashier.getByRole('button', { name: /^Charge/ }).last().click();
+  await cashier.getByLabel('Cash received').fill('100');
+  await cashier.getByRole('button', { name: 'Confirm sale' }).click();
+  await cashier.getByText('Change due').waitFor();
+  await cashier.getByRole('button', { name: 'New sale' }).click();
+  await manager.goto(`${BASE}/reports`);
+  await manager.getByRole('tab', { name: 'Profit' }).click();
+  await manager.getByText('Gross profit', { exact: true }).first().waitFor();
+  await shot(manager, '22-report-profit');
+  await manager.getByRole('tab', { name: 'Products' }).click();
+  const row = manager.locator('tbody tr', { hasText: juice });
+  await row.waitFor();
+  expect((await row.textContent()).includes('10.00') && (await row.textContent()).includes('40.0%'), `profit row: ${await row.textContent()}`);
+});
+
+await step('a purchase entered by mistake can be voided', async () => {
+  await manager.goto(`${BASE}/purchases/new`);
+  await manager.evaluate(() => localStorage.removeItem('kat-pos-purchase-draft'));
+  await manager.reload();
+  await manager.getByLabel('Find a product to add').fill('Tissue');
+  await manager.getByRole('button', { name: /Tissue roll/ }).click();
+  await manager.getByLabel('Number of packs').first().fill('5');
+  await manager.getByLabel('Cost', { exact: true }).first().fill('10');
+  await manager.getByRole('button', { name: 'Save purchase' }).click();
+  await manager.getByText('Purchase saved.').waitFor();
+  await manager.getByRole('button', { name: 'Void purchase' }).click();
+  await manager.getByLabel('Reason').fill('Entered twice');
+  await manager.locator('dialog').getByRole('button', { name: 'Void purchase' }).click();
+  await manager.getByText(/Voided .* Entered twice/).waitFor();
+  await manager.goto(`${BASE}/purchases`);
+  await manager.getByText('Voided').first().waitFor();
+  await shot(manager, '23-purchases-list');
+});
+
+await step('cashiers never see purchases or costs', async () => {
+  await cashier.goto(`${BASE}/purchases`);
+  await cashier.waitForURL(/\/pos$/);
+  const nav = await cashier.getByRole('navigation', { name: 'Main' }).first().textContent();
+  expect(!nav.includes('Purchases'), `cashier menu shows: ${nav}`);
+  const leaked = await cashier.evaluate(async () => {
+    // Ask the database directly, as a modified app could.
+    const key = Object.keys(localStorage).find((k) => k.includes('auth-token'));
+    const token = key ? JSON.parse(localStorage.getItem(key)).access_token : '';
+    const res = await fetch('http://127.0.0.1:54321/rest/v1/product_costs?select=*', { headers: { apikey: token, Authorization: `Bearer ${token}` } });
+    return (await res.json()).length;
+  });
+  expect(leaked === 0, `cashier could read ${leaked} costs`);
 });
 
 // --- Administrator ----------------------------------------------------------

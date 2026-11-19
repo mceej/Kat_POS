@@ -11,8 +11,8 @@ import { fromCents, toCents } from '../lib/money';
 import { supabase } from '../lib/supabase';
 import { PAYMENT_LABELS, type Refund, type Sale, type SaleItem } from '../lib/types';
 
-type FullSale = Sale & {
-  items: SaleItem[];
+type FullSale = Omit<Sale, 'items'> & {
+  items: Array<SaleItem & { cost: { unit_cost: number } | null }>;
   cashier: { full_name: string } | null;
   voider: { full_name: string } | null;
   refunds: Array<Refund & { items: Array<{ id: string; sale_item_id: string; quantity: number; amount: number; back_to_stock: boolean }>; by: { full_name: string } | null }>;
@@ -31,7 +31,7 @@ export default function SaleDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('sales')
-        .select('*, items:sale_items(*), cashier:profiles!sales_cashier_id_fkey(full_name), voider:profiles!sales_voided_by_fkey(full_name), refunds(*, items:refund_items(*), by:profiles!refunds_created_by_fkey(full_name))')
+        .select('*, items:sale_items(*, cost:sale_item_costs(unit_cost)), cashier:profiles!sales_cashier_id_fkey(full_name), voider:profiles!sales_voided_by_fkey(full_name), refunds(*, items:refund_items(*), by:profiles!refunds_created_by_fkey(full_name))')
         .eq('id', id!)
         .maybeSingle();
       if (error) throw error;
@@ -100,6 +100,17 @@ export default function SaleDetail() {
           <div className="flex justify-between text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{money(s.total)}</dd></div>
           <div className="flex justify-between"><dt className="text-slate-600">Paid by</dt><dd>{PAYMENT_LABELS[s.payment_method]}{s.payment_reference ? ` · ${s.payment_reference}` : ''}</dd></div>
           {s.cash_received != null && <div className="flex justify-between"><dt className="text-slate-600">Cash received / change</dt><dd className="tabular-nums">{money(s.cash_received)} / {money(s.change_given)}</dd></div>}
+          {manager && s.items.some((i) => i.cost) && (() => {
+            const costed = s.items.filter((i) => i.cost);
+            const cost = costed.reduce((sum, i) => sum + i.quantity * Number(i.cost!.unit_cost), 0);
+            const net = costed.reduce((sum, i) => sum + Number(i.net_total), 0);
+            return (
+              <div className="flex justify-between text-emerald-800">
+                <dt>Profit on this sale{costed.length < s.items.length ? ' (items with a cost)' : ''}, before refunds</dt>
+                <dd className="tabular-nums">{money(net - cost)} (cost {money(cost)})</dd>
+              </div>
+            );
+          })()}
           {Number(s.refunded_total) > 0 && <div className="flex justify-between text-amber-800"><dt>Refunded</dt><dd className="tabular-nums">{money(s.refunded_total)}</dd></div>}
         </dl>
       </Card>

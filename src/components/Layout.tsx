@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
-import { BarChart3, Boxes, DatabaseBackup, LayoutDashboard, LogOut, Package, Receipt, Settings as SettingsIcon, ShoppingCart, Users, WifiOff, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Truck, DatabaseBackup, LayoutDashboard, LogOut, Package, Receipt, Settings as SettingsIcon, ShoppingCart, Users, WifiOff, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { ROLE_LABELS, type Role } from '../lib/types';
 import { cx } from './ui';
@@ -18,6 +18,7 @@ export const NAV: NavItem[] = [
   { to: '/pos', label: 'Point of Sale', icon: ShoppingCart, roles: ['admin', 'manager', 'cashier'], mobile: true },
   { to: '/products', label: 'Products', icon: Package, roles: ['admin', 'manager'] },
   { to: '/inventory', label: 'Inventory', icon: Boxes, roles: ['admin', 'manager'], mobile: true },
+  { to: '/purchases', label: 'Purchases', icon: Truck, roles: ['admin', 'manager'] },
   { to: '/sales', label: 'Sales', icon: Receipt, roles: ['admin', 'manager', 'cashier'], mobile: true },
   { to: '/reports', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
   { to: '/users', label: 'Users', icon: Users, roles: ['admin'] },

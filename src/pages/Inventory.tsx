@@ -10,9 +10,8 @@ import { exportRows, type ExportFormat } from '../lib/export';
 import { supabase } from '../lib/supabase';
 import type { StockRow } from '../lib/types';
 
-type Op = 'receive' | 'adjust' | 'count';
+type Op = 'adjust' | 'count';
 const OP_TEXT: Record<Op, { title: string; qty: string; help: string; button: string }> = {
-  receive: { title: 'Stock in', qty: 'Quantity received', help: 'Record new stock arriving.', button: 'Add stock' },
   adjust: { title: 'Correct stock', qty: 'Change (+ or −)', help: 'Use a minus sign to remove stock, for example −2 for two damaged items.', button: 'Save correction' },
   count: { title: 'Stock count', qty: 'Counted on shelf', help: 'Enter what you counted. The difference is recorded automatically.', button: 'Save count' },
 };
@@ -44,6 +43,8 @@ export default function Inventory() {
     return (stock.data ?? []).filter((p) => p.is_active && (!lowOnly || p.is_low) && (!q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || (p.barcode ?? '') === q));
   }, [stock.data, search, lowOnly]);
   const totalValue = rows.reduce((s, r) => s + Number(r.retail_value), 0);
+  const costValue = rows.reduce((s, r) => s + Number(r.value_at_cost ?? 0), 0);
+  const uncosted = rows.filter((r) => r.avg_cost == null && r.quantity > 0).length;
 
   async function exportStock(format: ExportFormat) {
     await exportRows(format, {
@@ -59,19 +60,21 @@ export default function Inventory() {
         { header: 'Low-stock level', value: (r) => r.low_stock_level },
         { header: 'Price', value: (r) => Number(r.price), numeric: true },
         { header: 'Value at selling price', value: (r) => Number(r.retail_value), numeric: true },
+        { header: 'Cost each', value: (r) => (r.avg_cost == null ? null : Number(r.avg_cost)), numeric: true },
+        { header: 'Value at cost', value: (r) => (r.value_at_cost == null ? null : Number(r.value_at_cost)), numeric: true },
       ],
-      totals: ['', 'Total', '', rows.reduce((s, r) => s + r.quantity, 0), '', '', Math.round(totalValue * 100) / 100],
+      totals: ['', 'Total', '', rows.reduce((s, r) => s + r.quantity, 0), '', '', Math.round(totalValue * 100) / 100, '', Math.round(costValue * 100) / 100],
     });
   }
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Inventory" description={`${rows.length} products · stock value at selling price ${money(totalValue)}`}
+      <PageHeader title="Inventory" description={`${rows.length} products · stock worth ${money(totalValue)} at selling price, ${money(costValue)} at cost${uncosted ? ` (${uncosted} without a cost)` : ''}`}
         actions={<>
           <Link to="/inventory/movements"><Button icon={<History className="size-4" />}>History</Button></Link>
           <Button icon={<ClipboardCheck className="size-4" />} onClick={() => setOp('count')}>Count</Button>
           <Button icon={<SlidersHorizontal className="size-4" />} onClick={() => setOp('adjust')}>Correct</Button>
-          <Button variant="primary" icon={<PackagePlus className="size-4" />} onClick={() => setOp('receive')}>Stock in</Button>
+          <Link to="/purchases/new"><Button variant="primary" icon={<PackagePlus className="size-4" />}>New purchase</Button></Link>
         </>} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Input placeholder="Search products" value={search} onChange={(e) => setSearch(e.target.value)} className="w-64" aria-label="Search products" />
@@ -86,7 +89,7 @@ export default function Inventory() {
       <Card>
         {stock.isPending ? <Spinner /> : rows.length === 0 ? <EmptyState title={lowOnly ? 'Nothing is running low' : 'No products'} /> : (
           <Table>
-            <thead className="bg-slate-50"><tr><Th>Product</Th><Th>SKU</Th><Th right>In stock</Th><Th right>Alert at</Th><Th right>Value</Th><Th /></tr></thead>
+            <thead className="bg-slate-50"><tr><Th>Product</Th><Th>SKU</Th><Th right>In stock</Th><Th right>Alert at</Th><Th right>Cost each</Th><Th right>Value</Th><Th /></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((r) => (
                 <tr key={r.product_id}>
@@ -94,6 +97,7 @@ export default function Inventory() {
                   <Td className="text-slate-600">{r.sku}</Td>
                   <Td right className="font-semibold">{r.quantity}</Td>
                   <Td right className="text-slate-600">{r.low_stock_level}</Td>
+                  <Td right className="text-slate-600">{r.avg_cost == null ? '—' : money(r.avg_cost)}</Td>
                   <Td right>{money(r.retail_value)}</Td>
                   <Td>{r.quantity === 0 ? <Badge tone="red">Out of stock</Badge> : r.is_low ? <Badge tone="amber">Low</Badge> : null}</Td>
                 </tr>
@@ -130,7 +134,7 @@ function StockDialog({ op, products, onClose, onDone }: { op: Op; products: Stoc
   }
 
   const parsed = lines.map((l) => ({ ...l, n: Number(l.qty.replace('−', '-')) }));
-  const invalid = parsed.some((l) => l.qty.trim() === '' || !Number.isInteger(l.n) || (op === 'receive' && l.n <= 0) || (op === 'adjust' && (l.n === 0 || l.product.quantity + l.n < 0)) || (op === 'count' && l.n < 0));
+  const invalid = parsed.some((l) => l.qty.trim() === '' || !Number.isInteger(l.n) || (op === 'adjust' && (l.n === 0 || l.product.quantity + l.n < 0)) || (op === 'count' && l.n < 0));
   const needsReason = op === 'adjust' && reason.trim().length < 3;
 
   async function submit() {
@@ -169,7 +173,7 @@ function StockDialog({ op, products, onClose, onDone }: { op: Op; products: Stoc
             <thead><tr><Th>Product</Th><Th right>Now</Th><Th right>{text.qty}</Th><Th right>After</Th><Th /></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {parsed.map((l, i) => {
-                const after = op === 'receive' || op === 'adjust' ? l.product.quantity + (Number.isInteger(l.n) ? l.n : 0) : Number.isInteger(l.n) ? l.n : l.product.quantity;
+                const after = op === 'adjust' ? l.product.quantity + (Number.isInteger(l.n) ? l.n : 0) : Number.isInteger(l.n) ? l.n : l.product.quantity;
                 return (
                   <tr key={l.product.product_id}>
                     <Td>{l.product.name}</Td>
@@ -193,7 +197,7 @@ function StockDialog({ op, products, onClose, onDone }: { op: Op; products: Stoc
             {!REASONS.includes(reason) && reason !== '' && <Input className="mt-2" placeholder="Describe the reason" value={reason.trimStart()} onChange={(e) => setReason(e.target.value)} maxLength={300} />}
           </Field>
         ) : (
-          <Field label="Note (optional)"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder={op === 'receive' ? 'For example the supplier or delivery number' : 'Stock count'} /></Field>
+          <Field label="Note (optional)"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="Stock count" /></Field>
         )}
         {error && <Alert>{error}</Alert>}
       </div>

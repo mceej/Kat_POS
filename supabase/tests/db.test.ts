@@ -1,7 +1,7 @@
 // Database tests: run against a local PostgreSQL with `npm run test:db`.
 // TEST_DB_URL must point at a server where the test may create and drop the
 // database "kat_pos_test", e.g. postgres://postgres@localhost:54329/postgres
-import { test, before, after } from 'node:test';
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -118,6 +118,15 @@ before(async () => {
 
 after(async () => {
   await Promise.all(open.map((c) => c.end().catch(() => {})));
+});
+
+// Close the connections each test opened, keeping the shared ones, so the
+// server never runs out of connections.
+afterEach(async () => {
+  const keep = new Set([owner, as_cashier]);
+  const done = open.filter((c) => !keep.has(c));
+  open.splice(0, open.length, ...open.filter((c) => keep.has(c)));
+  await Promise.all(done.map((c) => c.end().catch(() => {})));
 });
 
 // ---------------------------------------------------------------------------
@@ -494,4 +503,131 @@ test('a sold product cannot be deleted; a cashier cannot delete anything', async
   const anon = await as('anon');
   const a = await failsWith(() => anon.query('select public.delete_product($1)', [p.rows[0].id]));
   assert.equal(a.code, '42501');
+});
+
+// ---------------------------------------------------------------------------
+// Purchases, costs and profit
+// ---------------------------------------------------------------------------
+
+async function newProduct(sku: string, price: number): Promise<string> {
+  const mgr = await as('manager');
+  const r = await mgr.query(`insert into public.products (sku, name, price) values ($1, $1, $2) returning id`, [sku, price]);
+  return r.rows[0].id;
+}
+const purchase = (items: unknown[], extra: Record<string, unknown> = {}) => ({ id: randomUUID(), items, ...extra });
+const costOf = async (id: string) => Number((await owner.query('select avg_cost from public.product_costs where product_id = $1', [id])).rows[0]?.avg_cost);
+
+test('a purchase adds stock and blends the cost into the average', async () => {
+  const mgr = await as('manager');
+  const id = await newProduct('BUY-1', 40);
+  const p1 = await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 10, line_cost: 200 }], { supplier_ref: 'INV-1' }));
+  assert.equal(Number(p1.total_cost), 200);
+  assert.equal(await costOf(id), 20);
+  await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 30, line_cost: 720 }]));
+  assert.equal(await costOf(id), 23); // (10 x 20 + 720) / 40
+  assert.equal(await stockOf(id), 40);
+  const m = await owner.query(`select count(*)::int as n from public.stock_movements where product_id = $1 and type = 'purchase'`, [id]);
+  assert.equal(m.rows[0].n, 2);
+});
+
+test('packs are converted to single units', async () => {
+  const mgr = await as('manager');
+  const id = await newProduct('BUY-PACK', 20);
+  const p = await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 2, pack_size: 24, line_cost: 600 }]));
+  assert.equal(p.items[0].quantity, 48);
+  assert.equal(Number(p.items[0].unit_cost), 12.5);
+  assert.equal(await stockOf(id), 48);
+});
+
+test('a new product can be created during a purchase, and a bad line undoes it', async () => {
+  const mgr = await as('manager');
+  const p = await rpc(mgr, 'record_purchase', purchase([{ new_product: { name: 'Brand new snack', price: 15 }, packs: 12, line_cost: 120 }]));
+  const pid = p.items[0].product_id;
+  assert.match(p.items[0].sku, /^P-[0-9A-F]{6}$/);
+  assert.equal(await stockOf(pid), 12);
+  assert.equal(await costOf(pid), 10);
+
+  const e = await failsWith(() => rpc(mgr, 'record_purchase', purchase([
+    { new_product: { name: 'Should not exist', sku: 'GHOST-1', price: 5 }, packs: 1, line_cost: 1 },
+    { product_id: pid, packs: 0, line_cost: 1 },
+  ])));
+  assert.equal(e.hint, 'INVALID');
+  const n = await owner.query(`select count(*)::int as n from public.products where sku = 'GHOST-1'`);
+  assert.equal(n.rows[0].n, 0);
+});
+
+test('the same purchase sent ten times at once is saved once', async () => {
+  const id = await newProduct('BUY-TWICE', 10);
+  const body = purchase([{ product_id: id, packs: 5, line_cost: 25 }]);
+  const mgrs = await Promise.all(Array.from({ length: 10 }, () => as('manager')));
+  const res = await Promise.all(mgrs.map((m) => rpc(m, 'record_purchase', body)));
+  assert.equal(new Set(res.map((r) => r.purchase_no)).size, 1);
+  assert.equal(await stockOf(id), 5);
+});
+
+test('sales record their cost, and the profit report adds up', async () => {
+  const mgr = await as('manager');
+  const id = await newProduct('PROFIT-1', 40);
+  await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 10, line_cost: 230 }])); // cost 23
+  const before = (await mgr.query(`select * from public.report_profit(public.business_today(), public.business_today(), 'day')`)).rows[0];
+  const s = await rpc(as_cashier, 'checkout', sale([[id, 2]]));
+  const c = await owner.query('select unit_cost from public.sale_item_costs where sale_item_id = $1', [s.items[0].id]);
+  assert.equal(Number(c.rows[0].unit_cost), 23);
+  const after = (await mgr.query(`select * from public.report_profit(public.business_today(), public.business_today(), 'day')`)).rows[0];
+  const d = (k: string) => Math.round((Number(after[k]) - Number(before[k])) * 100) / 100;
+  assert.equal(d('costed_sales'), 80);
+  assert.equal(d('cost_of_goods'), 46);
+  assert.equal(d('gross_profit'), 34);
+
+  // A refund back to the shelf returns its cost; a damaged one does not.
+  await rpc(mgr, 'refund_sale', { id: randomUUID(), sale_id: s.id, reason: 'Returned', items: [{ sale_item_id: s.items[0].id, quantity: 1, back_to_stock: true }] });
+  const r1 = (await mgr.query(`select * from public.report_profit(public.business_today(), public.business_today(), 'day')`)).rows[0];
+  assert.equal(Math.round((Number(r1.gross_profit) - Number(before.gross_profit)) * 100) / 100, 17);
+  await rpc(mgr, 'refund_sale', { id: randomUUID(), sale_id: s.id, reason: 'Broken', items: [{ sale_item_id: s.items[0].id, quantity: 1, back_to_stock: false }] });
+  const r2 = (await mgr.query(`select * from public.report_profit(public.business_today(), public.business_today(), 'day')`)).rows[0];
+  // All money given back (80 - 80) and one damaged unit lost at cost: profit -23.
+  assert.equal(Math.round((Number(r2.gross_profit) - Number(before.gross_profit)) * 100) / 100, -23);
+
+  const prod = (await mgr.query(`select * from public.report_products(public.business_today(), public.business_today()) where product_id = $1`, [id])).rows[0];
+  assert.equal(Number(prod.cost_of_goods), 23);
+  assert.equal(Number(prod.gross_profit), -23);
+});
+
+test('a purchase can be voided only while its stock is still on hand', async () => {
+  const mgr = await as('manager');
+  const id = await newProduct('VOID-BUY', 50);
+  const a = await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 10, line_cost: 200 }]));
+  const b = await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 10, line_cost: 300 }]));
+  assert.equal(await costOf(id), 25);
+  await mgr.query('select public.void_purchase($1, $2)', [b.id, 'Entered twice']);
+  assert.equal(await stockOf(id), 10);
+  assert.equal(await costOf(id), 20);
+  await rpc(as_cashier, 'checkout', sale([[id, 10]]));
+  const e = await failsWith(() => mgr.query('select public.void_purchase($1, $2)', [a.id, 'Too late']));
+  assert.equal(e.hint, 'STOCK_SOLD');
+  const st = await owner.query('select status from public.purchases where id = $1', [a.id]);
+  assert.equal(st.rows[0].status, 'completed');
+});
+
+test('cashiers cannot see purchases or costs; a bought product cannot be deleted', async () => {
+  for (const t of ['purchases', 'purchase_items', 'suppliers', 'product_costs', 'sale_item_costs']) {
+    assert.equal((await as_cashier.query(`select * from public.${t}`)).rowCount, 0, t);
+  }
+  const v = await as_cashier.query(`select count(*)::int as n from public.stock_report where avg_cost is not null`);
+  assert.equal(v.rows[0].n, 0);
+  const e = await failsWith(() => rpc(as_cashier, 'record_purchase', purchase([])));
+  assert.equal(e.hint, 'NOT_ALLOWED');
+  const c = await failsWith(() => as_cashier.query('select public.set_product_cost($1, 5)', [productA]));
+  assert.equal(c.hint, 'NOT_ALLOWED');
+  const anon = await as('anon');
+  const a = await failsWith(() => anon.query(`select public.record_purchase('{}'::jsonb)`));
+  assert.equal(a.code, '42501');
+
+  const mgr = await as('manager');
+  const id = await newProduct('BOUGHT-ONLY', 9);
+  await rpc(mgr, 'record_purchase', purchase([{ product_id: id, packs: 1, line_cost: 5 }]));
+  const d = await failsWith(() => mgr.query('select public.delete_product($1)', [id]));
+  assert.equal(d.hint, 'HAS_PURCHASES');
+  await mgr.query('select public.set_product_cost($1, 4.5)', [productA]);
+  assert.equal(await costOf(productA), 4.5);
 });
